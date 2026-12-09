@@ -9,10 +9,10 @@ authors:
     given-names: Alexander E.
     affiliation: "Research Institute of Applied Artificial Intelligence and Digital Solutions, Plekhanov Russian University of Economics"
 license: MIT
-version: "1.0.0"
-date-released: 2026-11-02
-# doi: 10.5281/zenodo.XXXXXXX          # fill in after the Zenodo release
-# repository-code: https://github.com/sego-sego/steem-value-transfer
+version: "1.1.0"
+date-released: 2026-11-05
+doi: 10.5281/zenodo.23889885          # DOI of version 1.0.0; Zenodo assigns a new DOI to each release
+repository-code: https://github.com/sego-sego/steem-value-transfer
 preferred-citation:
   type: article
   title: "Copying, capacity and a market for votes: the measured couplings of a material-information network"

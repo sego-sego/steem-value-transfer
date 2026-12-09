@@ -152,12 +152,16 @@ def main():
     ap.add_argument("--panel", default="material_panel.csv")
     ap.add_argument("--kind", default="user")
     ap.add_argument("--fig", default="")
+    ap.add_argument("--months", type=int, nargs="*", default=None,
+                    help="use only these months (timing uses pairs of consecutive months inside them)")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
     if a.selftest:
         selftest()
         return
     p = pd.read_csv(a.panel)
+    if a.months:
+        p = p[p["month"].isin(a.months)]
     print("accounts by kind (account-months with a stake / all):")
     print(p.assign(has=pd.to_numeric(p["stake"], errors="coerce").notna()).groupby("kind")["has"].agg(["sum", "count"]))
     analyse(p, a.kind, a.fig or None)

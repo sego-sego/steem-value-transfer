@@ -58,6 +58,7 @@ Every estimator is first run on synthetic data in the SteemOps format with a kno
 | `figures/` | Scripts for all figures of the paper |
 | `data/README.md` | Archives to download and the derived files |
 | `reproduce.sh` | The full sequence of commands (part A: information layer, part B: channels and material layer) |
+| `reproduce_2019.sh` | Preregistered replication on 2019 data and the HF21 comparison |
 
 ## Requirements
 
@@ -102,6 +103,26 @@ the reader could have seen the post (γ attenuated by ~10% on synthetic data); i
 reblogged by a big account are dropped from the outcome (otherwise the selection of the reblogged post
 creates a pre-trend); clustered standard errors of the event study are too small by ~25% on synthetic
 data, so the paper reports permutation p-values.
+
+## Preregistered analyses of 2019 (version 1.1.0)
+
+The estimates of December 2017 – June 2018 are the discovery sample. The same hypotheses are tested
+with the same code on February – July 2019 (replication), and hard fork 21 (27 August 2019, block
+35 921 786: 50/50 author/curator split, convergent reward curves, 5-minute curation window, free
+downvotes) is used as a natural experiment on the vote market (Pre-1 May–July, Post September–November
+2019, Pre-2 February–April as a window without a reform). Run only after the preregistration is
+registered:
+
+```bash
+SRC=/path/to/steem-value-transfer/src bash /path/to/steem-value-transfer/reproduce_2019.sh h0     # first stage
+SRC=/path/to/steem-value-transfer/src bash /path/to/steem-value-transfer/reproduce_2019.sh all
+```
+
+New in 1.1.0: `src/market_series.py` (monthly series of the vote market and the H0 rule),
+`src/perm_window_diff.py` (difference of the I→M effect between two windows, permutation of window
+labels among stacks), `src/find_block_by_time.py`, `r_at_event` in `build_mi_events.py` (vote weight
+on the post at the bot vote) with `--rmin/--rmax` in `fit_mi.py` (HF21 curation rule), `--months` in
+`fit_material.py`, synthetic case `dosecut` in `validation/synth_mi.py`.
 
 ## License
 

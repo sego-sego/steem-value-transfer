@@ -38,11 +38,20 @@ def kbin(k):
     return np.where(k >= 5, 5, k)
 
 
-def fit(d_dir, outcome="votes", dose=False, fig=None, quiet=False, strict=False):
+def fit(d_dir, outcome="votes", dose=False, fig=None, quiet=False, strict=False, rmin=None, rmax=None):
     ev = pd.read_csv(os.path.join(d_dir, "mi_events.csv"), dtype={"buyers": str})
     for c in ("service", "strict_bot", "refunded"):
         if c not in ev:
             ev[c] = 0
+    if rmin is not None or rmax is not None:   # keep purchases by the vote weight on the post at the event
+        rae = pd.to_numeric(ev.get("r_at_event"), errors="coerce")
+        keep = ev["bought"] == 0
+        inr = rae.notna()
+        if rmin is not None:
+            inr &= rae >= rmin
+        if rmax is not None:
+            inr &= rae < rmax
+        ev = ev[keep | ((ev["bought"] == 1) & inr)].copy()
     bins = pd.read_csv(os.path.join(d_dir, "mi_bins.csv"))
     d = bins.merge(ev[["author", "permlink", "month", "bought", "voted", "event_bin", "bot_rshares", "service", "strict_bot", "refunded"]],
                    on=["author", "permlink"], how="inner")
@@ -133,7 +142,11 @@ def fit(d_dir, outcome="votes", dose=False, fig=None, quiet=False, strict=False)
         for ext in ("pdf", "png"):
             f_.savefig(f"{fig}.{ext}", bbox_inches="tight", dpi=300)
         print(f"saved {fig}.pdf/.png")
-    return dict(names=names, b=b, se=se, mean_voted=mv, mean_voted_se=sv, mean_novote=mn, mean_service=ms, diff=dvn,
+    idose = [i for i, n in enumerate(names) if n.startswith("dose")]
+    dose_b, dose_se = (float(b[idose[0]]), float(se[idose[0]])) if idose else (np.nan, np.nan)
+    if dose and not quiet:
+        print(f"    dose (per unit of ln bot rshares, after the vote): {dose_b:+.3f} ± {dose_se:.3f}")
+    return dict(names=names, b=b, se=se, dose=dose_b, dose_se=dose_se, mean_voted=mv, mean_voted_se=sv, mean_novote=mn, mean_service=ms, diff=dvn,
                 wald_leads=wl)
 
 
@@ -163,6 +176,34 @@ def selftest(seeds=(1, 2, 3)):
               f"placebo {np.mean(mn):+.3f}; true {np.mean(truth['beta']):+.3f}")
 
 
+def selftest_hf21(seeds=(1, 2, 3), split=4e12):
+    """Synthetic case 'dosecut': very active voters respond to the bot vote with a dose of -0.11 per unit
+    of ln rshares only when the post carries at least SPLIT rshares at the bot vote (HF21 curation rule:
+    no order penalty on light posts). The split estimator must give ~0 below and ~-0.11 above."""
+    import json
+    import subprocess
+    import tempfile
+    here = os.path.dirname(os.path.abspath(__file__))
+    synth = os.path.join(here, "..", "validation", "synth_mi.py")
+    lo, hi = [], []
+    for seed in seeds:
+        tmp = tempfile.mkdtemp(prefix=f"mi_dosecut_{seed}_")
+        subprocess.run([sys.executable, synth, "--out", tmp, "--case", "dosecut", "--seed", str(seed)], check=True,
+                       stdout=subprocess.DEVNULL)
+        subprocess.run([sys.executable, os.path.join(here, "build_mi_events.py"), "--data-root", tmp,
+                        "--posts", os.path.join(tmp, "posts_fetch.csv"), "--bots", os.path.join(tmp, "bots.csv"),
+                        "--rewards", os.path.join(tmp, "rewards.jsonl"), "--out-dir", tmp], check=True,
+                       stdout=subprocess.DEVNULL)
+        truth = json.load(open(os.path.join(tmp, "truth.json")))
+        rl = fit(tmp, "votes_active", dose=True, quiet=True, rmax=split)
+        rh = fit(tmp, "votes_active", dose=True, quiet=True, rmin=split)
+        lo.append(rl["dose"])
+        hi.append(rh["dose"])
+        print(f"seed {seed}: dose below split {rl['dose']:+.3f} ± {rl['dose_se']:.3f} (true 0); "
+              f"above {rh['dose']:+.3f} ± {rh['dose_se']:.3f} (true {truth['dose_heavy']:+.2f})")
+    print(f"=== case dosecut: dose below {np.mean(lo):+.3f}, above {np.mean(hi):+.3f}; true 0 and {truth['dose_heavy']:+.2f}")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--dir", default=".")
@@ -170,12 +211,19 @@ def main():
     ap.add_argument("--dose", action="store_true")
     ap.add_argument("--strict", action="store_true", help="placebo = refunded purchases from bots voting >= 90%% themselves")
     ap.add_argument("--fig", default="")
+    ap.add_argument("--rmin", type=float, default=None, help="keep purchases with r_at_event >= RMIN")
+    ap.add_argument("--rmax", type=float, default=None, help="keep purchases with r_at_event < RMAX")
     ap.add_argument("--selftest", action="store_true")
+    ap.add_argument("--selftest-hf21", action="store_true",
+                    help="dose of very active voters on light and heavy posts (split at 2s = 4e12)")
     a = ap.parse_args()
     if a.selftest:
         selftest()
         return
-    fit(a.dir, a.outcome, a.dose, a.fig or None, strict=a.strict)
+    if a.selftest_hf21:
+        selftest_hf21()
+        return
+    fit(a.dir, a.outcome, a.dose, a.fig or None, strict=a.strict, rmin=a.rmin, rmax=a.rmax)
 
 
 if __name__ == "__main__":

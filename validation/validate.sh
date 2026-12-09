@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # End-to-end validation of every estimator on synthetic data with known truth (Appendix A of the paper).
-# Usage: bash validation/validate.sh   (from the repository root; ~15 min, no network, no real data)
+# Usage: bash validation/validate.sh   (from the repository root; ~40 min, no network, no real data)
 set -euo pipefail
 OUT=${OUT:-validation_out}
 mkdir -p "$OUT"
@@ -37,4 +37,13 @@ python src/fit_mi.py --selftest | grep "==="
 
 echo "################ E. material layer (Result 1 of the PRL model)"
 python src/fit_material.py --selftest | grep "==="
+echo "################ F. 2019 extensions (version 1.1.0)"
+echo "=== H0 script on synthetic archives"
+python validation/synth_mi.py --out "$OUT/ms" --case effect --n-posts 5000 > /dev/null
+python src/market_series.py --data-root "$OUT/ms" --months 22 23 24 25 26 27 28 --pre2 22 23 --pre1 24 25 --post 26 27 \
+    --out "$OUT/ms/market_series.csv" | tail -1
+echo "=== H3: dose of very active voters split at 4e12 rshares (HF21 curation rule)"
+python src/fit_mi.py --selftest-hf21 | grep "==="
+echo "=== H1: window-label permutation of the stacked event study (~20 min)"
+python src/perm_window_diff.py --selftest
 echo "VALIDATION DONE"

@@ -12,7 +12,8 @@ From the SteemOps archives of the window months (transfer, vote, comment) and th
 Outputs:
   mi_events.csv     post-level: author, permlink, month, created_block, bought, voted, refunded,
                     event_bin (bin of the first bot vote, or of the first purchase if no vote),
-                    amount_sbd, amount_steem, n_bots, bot_rshares (from the reward files if given)
+                    amount_sbd, amount_steem, n_bots, bot_rshares (from the reward files if given),
+                    r_at_event (total positive rshares on the post at the event, bot vote included)
   mi_bins.csv       author, permlink, bin, votes, replies, votes_new (first vote of the voter for the
                     author in the window, voter not very active), votes_loyal (voted for the author
                     before), votes_active (voters with > --active-per-day votes per active day)
@@ -27,6 +28,7 @@ Standard library only.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import collections
 import csv
 import io
@@ -92,6 +94,9 @@ def main():
                     help="strict placebo: bots that vote with their own account on at least this share of paid posts")
     ap.add_argument("--service-share", type=float, default=0.3,
                     help="recipients that vote on less than this share of the posts they are paid for are services")
+    ap.add_argument("--ref-block", type=int, default=35921786,
+                    help="block with a known time, to date purchases when the reward file has no post time")
+    ap.add_argument("--ref-time", default="2019-08-27T15:00:00", help="UTC time of --ref-block (HF21)")
     ap.add_argument("--seed", type=int, default=20261102)
     ap.add_argument("--out-dir", default=".")
     a = ap.parse_args()
@@ -196,6 +201,7 @@ def main():
               f"{(time.time() - t0) / 60:.1f} min", flush=True)
     # ---- bot vote rshares from the reward files (dose)
     rsh = {}
+    vtimes, ctime = {}, {}                        # post -> [(time, rshares)], created time (for r_at_event)
     for fpath in a.rewards:
         with open(fpath, encoding="utf-8") as fh:
             for line in fh:
@@ -206,6 +212,10 @@ def main():
                 k = (r.get("author"), r.get("permlink"))
                 if k in purchases and r.get("votes"):
                     rsh[k] = {v[0]: int(v[1]) for v in r["votes"]}
+                    if all(len(v) >= 4 and v[3] for v in r["votes"]):
+                        vtimes[k] = [(v[3][:19], int(v[1]), v[0]) for v in r["votes"]]
+                        if r.get("created"):
+                            ctime[k] = r["created"][:19]
     # ---- recipients: do they vote for what they are paid? (bid bots vs other paid services)
     win = int(a.vote_days * BPD)
     paid, paid_voted = collections.Counter(), collections.Counter()
@@ -260,10 +270,20 @@ def main():
         sbd = sum(x[3] for x in pl if x[4] == "SBD")
         stm = sum(x[3] for x in pl if x[4] == "STEEM")
         brs = sum(rsh.get(k, {}).get(bot, 0) for bot in bots_paid) if k in rsh else ""
+        if k in vtimes:      # total positive rshares on the post at the event (bot vote or purchase), bot vote included
+            tb = sorted(t for t, x, v in vtimes[k] if v in bots_paid)
+            if voted and tb:                                   # time of the bot vote, from the API
+                t_lim = tb[0]
+            else:                                              # time of the purchase, from its block
+                base, b0 = (ctime[k], created) if k in ctime else (a.ref_time, a.ref_block)
+                t_lim = (dt.datetime.fromisoformat(base) + dt.timedelta(seconds=3 * (t_ev - b0))).isoformat()
+            rae = sum(x for t, x, v in vtimes[k] if x > 0 and t <= t_lim)
+        else:
+            rae = ""
         svc = int(bots_paid <= service)
         strict = int(min(paid_voted[x] / paid[x] for x in bots_paid) >= a.strict_share)
         ev.append([k[0], k[1], month, created, 1, voted, refunded, e_bin, f"{sbd:.3f}", f"{stm:.3f}", len(bots_paid),
-                   brs, ";".join(sorted(buyers)), svc, strict])
+                   brs, ";".join(sorted(buyers)), svc, strict, rae])
         nv += voted
         nr += refunded
     bought = {(e[0], e[1]) for e in ev}
@@ -275,10 +295,11 @@ def main():
     with open(os.path.join(a.out_dir, "mi_events.csv"), "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["author", "permlink", "month", "created_block", "bought", "voted", "refunded", "event_bin",
-                    "amount_sbd", "amount_steem", "n_bots", "bot_rshares", "buyers", "service", "strict_bot"])
+                    "amount_sbd", "amount_steem", "n_bots", "bot_rshares", "buyers", "service", "strict_bot",
+                    "r_at_event"])
         w.writerows(ev)
         for k in ctrl:
-            w.writerow([k[0], k[1], posts[k][1], posts[k][0], 0, 0, 0, "", 0, 0, 0, "", "", 0, 0])
+            w.writerow([k[0], k[1], posts[k][1], posts[k][0], 0, 0, 0, "", 0, 0, 0, "", "", 0, 0, ""])
     buyers_of = {(e[0], e[1]): set(e[12].split(";")) for e in ev}
     n = 0
     with open(os.path.join(a.out_dir, "mi_bins.csv"), "w", newline="") as fh:

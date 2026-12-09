@@ -23,7 +23,17 @@ BIN = BPD // 2
 B0 = 18_500_000
 MONTHS = list(range(22, 29))
 MSTART = {m: B0 + (m - 22) * 30 * BPD for m in MONTHS}
-BETA = {"zero": [0.0] * 6, "effect": [0.4, 0.3, 0.2, 0.15, 0.1, 0.05], "curation": [0.4, 0.3, 0.2, 0.15, 0.1, 0.05]}
+BETA = {"zero": [0.0] * 6, "effect": [0.4, 0.3, 0.2, 0.15, 0.1, 0.05], "curation": [0.4, 0.3, 0.2, 0.15, 0.1, 0.05],
+        "dosecut": [0.4, 0.3, 0.2, 0.15, 0.1, 0.05]}
+# case "dosecut": like "curation", and the response of the very active voters falls with the size of the bought
+# vote (DOSE per unit of ln rshares) only on posts that carry at least SPLIT rshares at the bot vote (HF21 rule);
+# writes rewards.jsonl with the rshares and times of the votes on the bought posts
+DOSE, SPLIT = -0.11, 4e12
+T0 = __import__("datetime").datetime(2018, 1, 1)
+
+
+def btime(b):
+    return (T0 + __import__("datetime").timedelta(seconds=3 * (b - B0))).isoformat()
 # case "curation": only the very active curation-seeking voters respond to the bot vote, readers do not
 
 
@@ -68,6 +78,7 @@ def main():
     prof = [math.exp(-0.45 * h) for h in range(14)]              # attention decays with age
     rows = {m: dict(c=[], v=[], t=[]) for m in MONTHS}
     fetch = []
+    rewards = []
     nb = nv = 0
     end = B0 + 7 * 30 * BPD - 8 * BPD
     for i in range(a.n_posts):
@@ -79,6 +90,8 @@ def main():
         rows[m]["c"].append((created, f"{created},,c,{au},{pl}"))
         bought = R.random() < 0.15 + 0.25 * (q > 2.0)                 # selection on quality
         tv = None
+        lnb = None
+        pv = []                                             # (block, voter, rshares) on this post, for rewards.jsonl
         if bought:
             nb += 1
             tb = created + R.randrange(2 * BPD)
@@ -87,6 +100,9 @@ def main():
             if R.random() < 0.85:
                 tv = tb + R.randrange(BPD // 240, BPD // 8)
                 rows[month_of(tv)]["v"].append((tv, f"{tv},{bot},{au},{pl},10000"))
+                if a.case == "dosecut":                     # extra draw only here: other cases unchanged
+                    lnb = R.gauss(math.log(SPLIT), 1.2)
+                    pv.append((tv, bot, int(math.exp(lnb))))
                 nv += 1
                 for tr in R.sample(trails, R.randrange(3, 9)):          # trail votes right after the bot
                     bt = tv + R.randrange(1, 150)
@@ -106,7 +122,9 @@ def main():
                 if k >= 0:
                     mult = math.exp(beta[min(k, 5)])
             for kind, base in (("v", 2.0), ("r", 0.3), ("cur", 1.0)):
-                mk = mult if (a.case != "curation" or kind == "cur") else 1.0
+                mk = mult if (a.case not in ("curation", "dosecut") or kind == "cur") else 1.0
+                if a.case == "dosecut" and kind == "cur" and mult > 1.0 and lnb is not None and lnb >= math.log(SPLIT):
+                    mk = mult * math.exp(DOSE * (lnb - math.log(SPLIT)))
                 n = poisson(R, q * base * prof[h] * mk)
                 for _ in range(n):
                     bb = created + h * BIN + R.randrange(BIN)
@@ -114,9 +132,13 @@ def main():
                         if bb < tv and mk > 1.0:
                             bb = tv + R.randrange(max(1, created + (h + 1) * BIN - tv))
                     if kind == "v":
-                        rows[month_of(bb)]["v"].append((bb, f"{bb},{R.choice(humans)},{au},{pl},10000"))
+                        hv = R.choice(humans)
+                        rows[month_of(bb)]["v"].append((bb, f"{bb},{hv},{au},{pl},10000"))
+                        pv.append((bb, hv, 10 ** 9))
                     elif kind == "cur":
-                        rows[month_of(bb)]["v"].append((bb, f"{bb},{R.choice(curators)},{au},{pl},10000"))
+                        cv = R.choice(curators)
+                        rows[month_of(bb)]["v"].append((bb, f"{bb},{cv},{au},{pl},10000"))
+                        pv.append((bb, cv, 10 ** 10))
                     else:
                         rows[month_of(bb)]["c"].append((bb, f"{bb},{au},{pl},{R.choice(humans)},re-{pl}-{R.randrange(10**9)}"))
         if not bought and R.random() < 0.05:                            # paid service: no vote, no effect
@@ -132,6 +154,12 @@ def main():
             vb = created + R.randrange(BPD)
             rows[month_of(vb)]["v"].append((vb, f"{vb},{R.choice(vbots)},{au},{pl},10000"))
         fetch.append([au, pl, m, created, "c", 0, 0, 1, 1])
+        if bought and a.case == "dosecut":
+            seen = {}
+            for b_, v_, x_ in sorted(pv):
+                seen.setdefault(v_, (b_, x_))
+            rewards.append({"author": au, "permlink": pl, "created": btime(created),
+                            "votes": [[v_, str(x_), 10000, btime(b_)] for v_, (b_, x_) in seen.items()]})
     for m in MONTHS:
         for _ in range(30):                                              # many link memos -> bid bots detected
             for bot in bidbots:
@@ -153,8 +181,11 @@ def main():
         fh.write("".join(",".join(map(str, r)) + "\n" for r in fetch))
     with open(os.path.join(a.out, "bots.csv"), "w") as fh:
         fh.write("account\n" + "".join(f"{v}\n" for v in vbots))
+    if rewards:
+        with open(os.path.join(a.out, "rewards.jsonl"), "w") as fh:
+            fh.write("".join(json.dumps(r) + "\n" for r in rewards))
     with open(os.path.join(a.out, "truth.json"), "w") as fh:
-        json.dump(dict(case=a.case, beta=beta, bought=nb, voted=nv), fh)
+        json.dump(dict(case=a.case, beta=beta, bought=nb, voted=nv, dose_heavy=DOSE, split=SPLIT), fh)
     print(f"synthetic M->I data in {a.out}: {a.n_posts} posts, {nb} bought, {nv} with bot vote, case {a.case}")
 
 
